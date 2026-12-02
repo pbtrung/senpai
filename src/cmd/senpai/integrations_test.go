@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"net"
 	"os"
 	"path/filepath"
@@ -27,11 +28,17 @@ func TestOpenLinkSkipsStaleSockets(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
 	backend := linkTestBackend{links: make(chan string, 1)}
 	server := varlink.NewServer()
 	server.Handler = varlinkservice.Handler{Backend: backend}
-	go server.Serve(listener)
+	exited := make(chan error, 1)
+	go func() { exited <- server.Serve(listener) }()
+	t.Cleanup(func() {
+		_ = listener.Close()
+		if err := <-exited; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("varlink server: %v", err)
+		}
+	})
 	const link = "ircs://example.com/test"
 	ok, err := sendOpenLink(dir, link)
 	if err != nil || !ok {

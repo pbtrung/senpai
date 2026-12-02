@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"fmt"
 	"io"
 	"os"
@@ -8,10 +9,9 @@ import (
 	"strings"
 )
 
-func scanBool(v *bool) {
-	for {
-		var s string
-		fmt.Scanln(&s)
+func scanBool(input *bufio.Scanner, v *bool) {
+	for input.Scan() {
+		s := strings.TrimSpace(input.Text())
 		if s == "" {
 			return
 		}
@@ -31,7 +31,7 @@ func copyContents(dstPath string, srcPath string) error {
 	if err != nil {
 		return fmt.Errorf("open %q: %v", srcPath, err)
 	}
-	defer src.Close()
+	defer func() { _ = src.Close() }()
 	if err := os.MkdirAll(filepath.Dir(dstPath), 0700); err != nil {
 		return fmt.Errorf("create configuration directory: %w", err)
 	}
@@ -41,7 +41,7 @@ func copyContents(dstPath string, srcPath string) error {
 	if err != nil {
 		return fmt.Errorf("create %q: %v", dstPath, err)
 	}
-	defer os.Remove(dst.Name())
+	defer func() { _ = os.Remove(dst.Name()) }()
 	_, copyErr := io.Copy(dst, src)
 	closeErr := dst.Close()
 	if copyErr != nil {

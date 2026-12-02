@@ -336,7 +336,7 @@ func (ui *UI) JumpBufferIndex(i int) bool {
 
 func (ui *UI) JumpBufferNetwork(netID, buffer string) bool {
 	for i, b := range ui.bs.list {
-		if b.netID == netID && strings.ToLower(b.title) == strings.ToLower(buffer) {
+		if b.netID == netID && strings.EqualFold(b.title, buffer) {
 			if ui.bs.To(i) {
 				ui.memberOffset = 0
 			}

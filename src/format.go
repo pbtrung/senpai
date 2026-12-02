@@ -26,7 +26,7 @@ func (app *App) formatEvent(ev irc.Event) ui.Line {
 	switch ev := ev.(type) {
 	case irc.UserNickEvent:
 		var body ui.StyledStringBuilder
-		body.WriteString(fmt.Sprintf("%s\u2192%s", ev.FormerNick, ev.User))
+		body.WriteString(ev.FormerNick + "→" + ev.User)
 		textStyle := vaxis.Style{
 			Foreground: app.cfg.Colors.Status,
 		}
@@ -171,7 +171,7 @@ func (app *App) formatEvent(ev irc.Event) ui.Line {
 			body.SetStyle(vaxis.Style{
 				Foreground: app.cfg.Colors.Status,
 			})
-			fmt.Fprintf(&body, "[%s]", ev.channelMode)
+			body.WriteString("[" + ev.channelMode + "]")
 		} else {
 			return ui.Line{}
 		}

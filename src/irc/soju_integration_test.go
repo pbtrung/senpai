@@ -2,6 +2,7 @@ package irc
 
 import (
 	"bufio"
+	"context"
 	"fmt"
 	"net"
 	"os"
@@ -30,7 +31,9 @@ func TestSojuRS(t *testing.T) {
 		t.Fatal(err)
 	}
 	addr := listener.Addr().String()
-	listener.Close()
+	if err := listener.Close(); err != nil {
+		t.Fatal(err)
+	}
 	config := filepath.Join(dir, "config")
 	socket := filepath.Join(dir, "admin")
 	text := fmt.Sprintf("hostname soju.test\nlisten irc+insecure://%s\nlisten unix+admin://%s\ndb sqlite3 %s\nmessage-store db\n", addr, socket, filepath.Join(dir, "soju.db"))
@@ -47,24 +50,35 @@ func TestSojuRS(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() {
-		server.Process.Kill()
-		server.Wait()
-		log.Close()
+		_ = server.Process.Kill()
+		_ = server.Wait()
+		if err := log.Close(); err != nil {
+			t.Error(err)
+		}
 		if t.Failed() {
 			data, _ := os.ReadFile(log.Name())
 			t.Logf("soju-rs log:\n%s", data)
 		}
 	})
-	deadline := time.Now().Add(10 * time.Second)
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	readiness := time.NewTicker(20 * time.Millisecond)
+	defer readiness.Stop()
+	dialer := net.Dialer{}
 	for {
-		if _, err := os.Stat(socket); err == nil {
+		conn, err := dialer.DialContext(ctx, "unix", socket)
+		if err == nil {
+			_ = conn.Close()
 			break
 		}
-		if time.Now().After(deadline) {
-			t.Fatal("soju-rs admin socket did not start")
+		select {
+		case <-ctx.Done():
+			t.Fatalf("soju-rs admin socket did not start: %v", err)
+		case <-readiness.C:
 		}
-		time.Sleep(20 * time.Millisecond)
 	}
+	readiness.Stop()
+	cancel()
 	ctl := func(args ...string) {
 		t.Helper()
 		cmd := exec.Command(filepath.Join(filepath.Dir(binary), "sojuctl"), append([]string{"-config", config}, args...)...)
@@ -103,7 +117,7 @@ func TestSojuRS(t *testing.T) {
 			}
 		}
 		root.Close()
-		conn.Close()
+		_ = conn.Close()
 	})
 	type result struct {
 		network string
@@ -349,11 +363,11 @@ func newSojuTestUpstream(t *testing.T) *sojuTestUpstream {
 	}
 	u := &sojuTestUpstream{listener: l, ready: make(chan struct{}), joined: make(chan struct{})}
 	t.Cleanup(func() {
-		l.Close()
+		_ = l.Close()
 		u.mu.Lock()
 		defer u.mu.Unlock()
 		if u.conn != nil {
-			u.conn.Close()
+			_ = u.conn.Close()
 		}
 	})
 	go func() {
@@ -364,7 +378,7 @@ func newSojuTestUpstream(t *testing.T) *sojuTestUpstream {
 		u.mu.Lock()
 		u.conn = c
 		u.mu.Unlock()
-		defer c.Close()
+		defer func() { _ = c.Close() }()
 		scanner := bufio.NewScanner(c)
 		nick := "alice"
 		var once sync.Once
@@ -412,6 +426,8 @@ func (u *sojuTestUpstream) send(line string) {
 	u.mu.Lock()
 	defer u.mu.Unlock()
 	if u.conn != nil {
-		fmt.Fprintf(u.conn, "%s\r\n", line)
+		if _, err := fmt.Fprintf(u.conn, "%s\r\n", line); err != nil {
+			_ = u.conn.Close()
+		}
 	}
 }

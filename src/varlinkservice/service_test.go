@@ -24,17 +24,26 @@ func TestOpenLinkWireProtocol(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer l.Close()
 	backend := testBackend{links: make(chan string, 1)}
 	server := &govarlink.Server{Handler: Handler{Backend: backend}}
-	go server.Serve(l)
+	exited := make(chan error, 1)
+	go func() { exited <- server.Serve(l) }()
+	t.Cleanup(func() {
+		_ = l.Close()
+		if err := <-exited; !errors.Is(err, net.ErrClosed) {
+			t.Errorf("varlink server: %v", err)
+		}
+	})
 	conn, err := net.DialTimeout("tcp", l.Addr().String(), time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	conn.SetDeadline(time.Now().Add(5 * time.Second))
+	if err := conn.SetDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		_ = conn.Close()
+		t.Fatal(err)
+	}
 	client := Client{govarlink.NewClient(conn)}
-	defer client.Close()
+	defer func() { _ = client.Close() }()
 	if _, err := client.OpenLink(&OpenLinkIn{Link: "irc://example.org/#senpai"}); err != nil {
 		t.Fatal(err)
 	}

@@ -120,7 +120,7 @@ func (s StyledString) ParseURLs() StyledString {
 		link := s.string[u[0]:u[1]]
 		var params string
 		if link[0] == '#' {
-			if prev := lastRuneBefore(s.string, u[0]); !(prev == 0 || unicode.IsSpace(prev) || prev == '(' || prev == '[') {
+			if prev := lastRuneBefore(s.string, u[0]); prev != 0 && !unicode.IsSpace(prev) && prev != '(' && prev != '[' {
 				// channel link preceded by a non-space character: eg a#a: drop
 				continue
 			}
@@ -291,11 +291,12 @@ func IRCString(raw string) StyledString {
 	for len(raw) != 0 {
 		r, runeSize := utf8.DecodeRuneInString(raw)
 		current := last
-		if r == 0x0F {
+		switch r {
+		case 0x0F:
 			current = vaxis.Style{}
-		} else if r == 0x02 {
+		case 0x02:
 			current.Attribute ^= vaxis.AttrBold
-		} else if r == 0x03 || r == 0x04 {
+		case 0x03, 0x04:
 			var fg vaxis.Color
 			var bg vaxis.Color
 			var n int
@@ -314,19 +315,19 @@ func IRCString(raw string) StyledString {
 				current.Foreground = fg
 				current.Background = bg
 			}
-		} else if r == 0x16 {
+		case 0x16:
 			current.Attribute ^= vaxis.AttrReverse
-		} else if r == 0x1D {
+		case 0x1D:
 			current.Attribute ^= vaxis.AttrItalic
-		} else if r == 0x1E {
+		case 0x1E:
 			current.Attribute ^= vaxis.AttrStrikethrough
-		} else if r == 0x1F {
+		case 0x1F:
 			if last.UnderlineStyle == vaxis.UnderlineOff {
 				current.UnderlineStyle = vaxis.UnderlineSingle
 			} else {
 				current.UnderlineStyle = vaxis.UnderlineOff
 			}
-		} else {
+		default:
 			formatted.WriteRune(r)
 		}
 		if last != current {

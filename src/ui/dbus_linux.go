@@ -183,6 +183,6 @@ func DBusStop() {
 	dbusConn = nil
 	dbusLock.Unlock()
 	if c != nil {
-		c.Close()
+		_ = c.Close()
 	}
 }

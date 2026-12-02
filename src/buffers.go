@@ -206,7 +206,7 @@ func (app *App) addUserBuffer(netID, buffer string, t time.Time) (i int, added b
 	if s == nil {
 		return
 	}
-	i = app.win.SetMuted(netID, buffer, s.MutedGet(buffer))
+	app.win.SetMuted(netID, buffer, s.MutedGet(buffer))
 	i = app.win.SetPinned(netID, buffer, s.PinnedGet(buffer))
 	app.openBuffer(netID, buffer)
 	app.monitor[netID][buffer] = struct{}{}

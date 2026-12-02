@@ -155,6 +155,22 @@ func (app *App) harperInit() {
 	if err != nil {
 		return
 	}
+	dictFile, err := os.CreateTemp("", "senpai-harper-dict-*.txt")
+	if err != nil {
+		return
+	}
+	if err := dictFile.Close(); err != nil {
+		_ = os.Remove(dictFile.Name())
+		return
+	}
+	// On successful startup the subprocess owns the dictionary's lifetime.
+	started := false
+	defer func() {
+		if !started {
+			_ = os.Remove(dictFile.Name())
+		}
+	}()
+
 	cmd := exec.Command(path, "--stdio")
 	stdin, err := cmd.StdinPipe()
 	if err != nil {
@@ -162,22 +178,13 @@ func (app *App) harperInit() {
 	}
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
-		stdin.Close()
+		_ = stdin.Close()
 		return
 	}
 	if err := cmd.Start(); err != nil {
-		stdin.Close()
 		return
 	}
-
-	dictFile, err := os.CreateTemp("", "senpai-harper-dict-*.txt")
-	if err != nil {
-		stdin.Close()
-		cmd.Process.Kill()
-		cmd.Wait()
-		return
-	}
-	dictFile.Close()
+	started = true
 
 	h := &harperState{
 		cmd:      cmd,
@@ -188,8 +195,6 @@ func (app *App) harperInit() {
 		done:     make(chan struct{}),
 		dictPath: dictFile.Name(),
 	}
-	go h.writeLoop()
-	go func() { cmd.Wait(); h.stop() }()
 
 	if err := h.sendRequest("initialize", json.RawMessage(`{
 		"capabilities": {
@@ -201,21 +206,29 @@ func (app *App) harperInit() {
 		"processId": null
 	}`)); err != nil {
 		h.stop()
+		_ = cmd.Wait()
 		return
 	}
 
 	if err := h.sendNotification("initialized", json.RawMessage(`{}`)); err != nil {
 		h.stop()
+		_ = cmd.Wait()
 		return
 	}
 
 	app.harper = h
+	go h.writeLoop()
 	go app.harperLoop()
 }
 
 func (app *App) harperLoop() {
 	h := app.harper
-	defer h.stop()
+	defer func() {
+		h.stop()
+		// Wait after the stdout reader has finished. Killing the process
+		// during shutdown makes a nonzero exit status expected.
+		_ = h.cmd.Wait()
+	}()
 	opened := false
 	for {
 		msg, err := h.readMessage()
@@ -234,20 +247,26 @@ func (app *App) harperLoop() {
 			switch envelope.Method {
 			case "workspace/configuration":
 				cfg, _ := json.Marshal([]harperConfig{{HarperLS: harperLSConfig{Linters: harperDisabledLinters, UserDictPath: h.dictPath}}})
-				h.sendResponse(envelope.ID, cfg)
+				if err := h.sendResponse(envelope.ID, cfg); err != nil {
+					return
+				}
 				if !opened {
 					opened = true
-					h.sendNotification("textDocument/didOpen", json.RawMessage(`{
+					if err := h.sendNotification("textDocument/didOpen", json.RawMessage(`{
 						"textDocument": {
 							"uri": "file:///senpai-input.txt",
 							"languageId": "plaintext",
 							"version": 0,
 							"text": ""
 						}
-					}`))
+					}`)); err != nil {
+						return
+					}
 				}
 			default:
-				h.sendResponse(envelope.ID, json.RawMessage(`null`))
+				if err := h.sendResponse(envelope.ID, json.RawMessage(`null`)); err != nil {
+					return
+				}
 			}
 			continue
 		}
@@ -301,8 +320,16 @@ func (app *App) updateHarperDict() {
 	if content == app.harper.dictPrev {
 		return
 	}
-	app.harper.dictPrev = content
-	os.WriteFile(app.harper.dictPath, []byte(content), 0600)
+	// Shutdown can unlink the dictionary while the editor is active.
+	file, err := os.OpenFile(app.harper.dictPath, os.O_WRONLY|os.O_TRUNC, 0600)
+	if err != nil {
+		return
+	}
+	_, writeErr := file.WriteString(content)
+	closeErr := file.Close()
+	if writeErr == nil && closeErr == nil {
+		app.harper.dictPrev = content
+	}
 }
 
 func (app *App) harperClose() {
@@ -315,13 +342,13 @@ func (h *harperState) stop() {
 	h.stopOnce.Do(func() {
 		close(h.done)
 		if h.stdin != nil {
-			h.stdin.Close()
+			_ = h.stdin.Close()
 		}
 		if h.cmd != nil && h.cmd.Process != nil {
-			h.cmd.Process.Kill()
+			_ = h.cmd.Process.Kill()
 		}
 		if h.dictPath != "" {
-			os.Remove(h.dictPath)
+			_ = os.Remove(h.dictPath)
 		}
 	})
 }

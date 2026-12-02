@@ -12,8 +12,10 @@ import (
 )
 
 // special internal Message commands to propagate labeled response status to the writing goroutine
-var labelEnableCommand = ":enable_labeled_response"
-var labelDisableCommand = ":disable_labeled_response"
+const (
+	labelEnableCommand  = ":enable_labeled_response"
+	labelDisableCommand = ":disable_labeled_response"
+)
 
 const chanCapacity = 64
 
@@ -25,10 +27,12 @@ func ChanInOut(conn net.Conn) (in <-chan Message, out chan<- Message) {
 	const maxRTT = 10 * time.Second
 	var last atomic.Value
 	last.Store(time.Now())
-	// A peer which never sends its first line must time out as well.
-	conn.SetReadDeadline(time.Now().Add(keepAlive + maxRTT))
-
 	go func() {
+		defer close(in_)
+		// A peer which never sends its first line must time out as well.
+		if err := conn.SetReadDeadline(time.Now().Add(keepAlive + maxRTT)); err != nil {
+			return
+		}
 		r := bufio.NewScanner(conn)
 		// Account for negotiated 64 KiB lines plus IRCv3 message tags.
 		r.Buffer(make([]byte, 4096), 128*1024)
@@ -43,15 +47,16 @@ func ChanInOut(conn net.Conn) (in <-chan Message, out chan<- Message) {
 			}
 			now := time.Now()
 			last.Store(now)
-			conn.SetReadDeadline(now.Add(keepAlive + maxRTT))
+			if err := conn.SetReadDeadline(now.Add(keepAlive + maxRTT)); err != nil {
+				return
+			}
 			in_ <- msg
 		}
-		close(in_)
 	}()
 
 	go func() {
 		defer func() {
-			conn.Close()
+			_ = conn.Close()
 			// Unblock senders until the owner observes the closed input and
 			// closes output. Otherwise a write error can strand the event loop
 			// on a full output queue before it can process the disconnect.
@@ -78,8 +83,8 @@ func ChanInOut(conn net.Conn) (in <-chan Message, out chan<- Message) {
 					delete(labeledResponse, network)
 					continue
 				}
-				if labeledResponse[network] && msg.Tags["batch"] == "" &&
-					!(msg.Command == "BATCH" && len(msg.Params) > 0 && strings.HasPrefix(msg.Params[0], "-")) {
+				batchEnd := msg.Command == "BATCH" && len(msg.Params) > 0 && strings.HasPrefix(msg.Params[0], "-")
+				if labeledResponse[network] && msg.Tags["batch"] == "" && !batchEnd {
 					label := strconv.Itoa(labelOff)
 					labelOff++
 					if msg.Tags == nil {
@@ -91,7 +96,9 @@ func ChanInOut(conn net.Conn) (in <-chan Message, out chan<- Message) {
 
 				last.Store(time.Now())
 				// TODO send messages by batches
-				conn.SetWriteDeadline(time.Now().Add(maxRTT))
+				if err := conn.SetWriteDeadline(time.Now().Add(maxRTT)); err != nil {
+					break outer
+				}
 				_, err := fmt.Fprintf(conn, "%s\r\n", msg.String())
 				if err != nil {
 					break outer
@@ -103,11 +110,12 @@ func ChanInOut(conn net.Conn) (in <-chan Message, out chan<- Message) {
 				}
 				if last.Load().(time.Time).Add(keepAlive + maxRTT).Before(now) {
 					// probably out of sleep, reset connection
-					conn.Close()
-					continue
+					break outer
 				}
 				last.Store(now)
-				conn.SetWriteDeadline(now.Add(maxRTT))
+				if err := conn.SetWriteDeadline(now.Add(maxRTT)); err != nil {
+					break outer
+				}
 				_, err := fmt.Fprint(conn, "PING _\r\n")
 				if err != nil {
 					break outer

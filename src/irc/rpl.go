@@ -108,9 +108,6 @@ const (
 	errNopriviledges    = "481" // :Permission Denied - You're not an IRC operator
 	errChanoprivsneeded = "482" // <channel> :You're not an operator
 
-	errUmodeunknownflag = "501" // :Unknown mode flag
-	errUsersdontmatch   = "502" // :Can't change mode for other users
-
 	rplWhoissecure = "671" // <nick> :is using a secure connection
 
 	rplHelpstart = "704" // <subject> :<first line of help section>

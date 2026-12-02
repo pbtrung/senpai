@@ -106,23 +106,28 @@ func New(config Config) (ui *UI, colors ConfigColors, err error) {
 
 	if os.Getenv("TERM_PROGRAM") == "Apple_Terminal" {
 		if os.Getenv("VAXIS_FORCE_LEGACY_SGR") == "" {
-			os.Setenv("VAXIS_FORCE_LEGACY_SGR", "true")
+			if err = os.Setenv("VAXIS_FORCE_LEGACY_SGR", "true"); err != nil {
+				return
+			}
 		}
 	}
 	if runtime.GOOS == "windows" {
 		// Work around broken RGB colors on Windows Terminal.
 		// Sadly the Windows Terminal does not support TerminalID, so we rely on GOOS here.
 		if os.Getenv("COLORTERM") == "" {
-			os.Setenv("COLORTERM", "truecolor")
+			if err = os.Setenv("COLORTERM", "truecolor"); err != nil {
+				return
+			}
 		}
 		if os.Getenv("VAXIS_FORCE_LEGACY_SGR") == "" {
-			os.Setenv("VAXIS_FORCE_LEGACY_SGR", "true")
+			if err = os.Setenv("VAXIS_FORCE_LEGACY_SGR", "true"); err != nil {
+				return
+			}
 		}
 	}
 	var vx *vaxis.Vaxis
 	opts := vaxis.Options{
 		DisableMouse: !config.Mouse,
-		CSIuBitMask:  vaxis.CSIuDisambiguate | vaxis.CSIuReportEvents | vaxis.CSIuAlternateKeys | vaxis.CSIuAssociatedText,
 		WithTTY:      config.WithTTY,
 		WithConsole:  config.WithConsole,
 	}
@@ -131,8 +136,9 @@ func New(config Config) (ui *UI, colors ConfigColors, err error) {
 		return
 	}
 	if strings.HasPrefix(vx.TerminalID(), "iTerm2") {
-		// see: https://gitlab.com/gnachman/iterm2/-/issues/12177
-		opts.CSIuBitMask = vaxis.CSIuDisambiguate | vaxis.CSIuReportEvents | vaxis.CSIuAlternateKeys
+		// Use legacy input on iTerm2 to avoid its associated-text bug.
+		// https://gitlab.com/gnachman/iterm2/-/issues/12177
+		opts.DisableKittyKeyboard = true
 		vx.Close()
 		vx, err = vaxis.New(opts)
 		if err != nil {

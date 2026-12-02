@@ -64,15 +64,14 @@ type Session struct {
 	typings          *Typings               // incoming typing notifications.
 	typingStamps     map[string]typingStamp // user typing instants.
 
-	nick     string
-	nickCf   string // casemapped nickname.
-	user     string
-	real     string
-	acct     string
-	host     string
-	netID    string
-	netAttrs map[string]string
-	auth     SASLClient
+	nick   string
+	nickCf string // casemapped nickname.
+	user   string
+	real   string
+	acct   string
+	host   string
+	netID  string
+	auth   SASLClient
 
 	availableCaps map[string]string
 	enabledCaps   map[string]struct{}

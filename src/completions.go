@@ -305,7 +305,9 @@ func (app *App) completionsEmoji(cs []ui.Completion, cursorIdx int, text []rune)
 		if r == ':' {
 			break
 		}
-		if !((r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') || r == '_' || (r >= '0' && r <= '9')) {
+		switch {
+		case r >= 'a' && r <= 'z', r >= 'A' && r <= 'Z', r == '_', r >= '0' && r <= '9':
+		default:
 			return cs
 		}
 	}

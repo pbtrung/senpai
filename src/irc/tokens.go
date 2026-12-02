@@ -310,7 +310,7 @@ func (msg *Message) IsReply() bool {
 		return false
 	}
 	for _, r := range msg.Command {
-		if !('0' <= r && r <= '9') {
+		if r < '0' || r > '9' {
 			return false
 		}
 	}

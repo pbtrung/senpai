@@ -1,6 +1,8 @@
 package main
 
 import (
+	"bufio"
+	"context"
 	"errors"
 	"flag"
 	"fmt"
@@ -76,6 +78,7 @@ func main() {
 		}
 	}
 
+	input := bufio.NewScanner(os.Stdin)
 	cfg, err := senpai.LoadConfigFile(configPath)
 	if err != nil && errors.Is(err, os.ErrNotExist) && previousConfigPath != "" {
 		var ee error
@@ -86,7 +89,7 @@ func main() {
 			fmt.Fprintf(os.Stderr, "Configuration assistant: You can run senpai with an explicit -config path argument, or move the file to its new location.\n")
 			fmt.Fprintf(os.Stderr, "Configuration assistant: Would you like senpai to move the configuration file to the new location? (examples: yes, no) [optional, default: yes]: ")
 			move := true
-			scanBool(&move)
+			scanBool(input, &move)
 			if move {
 				if err := copyContents(configPath, previousConfigPath); err != nil {
 					fmt.Fprintf(os.Stderr, "failed to move the configuration file: %v\n", err)
@@ -120,13 +123,19 @@ func main() {
 		fmt.Fprintf(os.Stderr, "** You can also use a commercial hosted bouncer (uses \x1B[1msoju\x1B[0m underneath), endorsed by senpai: \x1B[1;4mhttps://irctoday.com/\x1B[0m\n\n")
 		fmt.Fprintf(os.Stderr, "Feel free to connect to your server now and configure a bouncer later to enable additional features.\n\n")
 		fmt.Fprintf(os.Stderr, "Configuration assistant: Enter your server host (examples: irc.libera.chat, irctoday.com): ")
-		for host == "" {
-			fmt.Scanln(&host)
+		for host == "" && input.Scan() {
+			host = strings.TrimSpace(input.Text())
+		}
+		if host == "" {
+			fmt.Fprintln(os.Stderr, "Configuration assistant: a server host is required.")
+			os.Exit(1)
 		}
 		fmt.Fprintf(os.Stderr, "Configuration assistant: Enter your server port (examples: 6667, 6697) [optional]: ")
-		fmt.Scanln(&port)
+		if input.Scan() {
+			port = strings.TrimSpace(input.Text())
+		}
 		fmt.Fprintf(os.Stderr, "Configuration assistant: Enter whether your server uses TLS (examples: yes, no) [optional, default: yes]: ")
-		scanBool(&tls)
+		scanBool(input, &tls)
 		var defaultNick string
 		if u, err := user.Current(); err == nil {
 			defaultNick = u.Username
@@ -137,25 +146,31 @@ func main() {
 		} else {
 			fmt.Fprintf(os.Stderr, "Configuration assistant: Enter your nickname: ")
 		}
-		fmt.Scanln(&nick)
-		for defaultNick == "" && nick == "" {
-			fmt.Scanln(&nick)
+		for input.Scan() {
+			nick = strings.TrimSpace(input.Text())
+			if nick != "" || defaultNick != "" {
+				break
+			}
 		}
 		if nick == "" {
 			nick = defaultNick
 		}
 		fmt.Fprintf(os.Stderr, "Configuration assistant: Enter your password (only enter if you already have an account) [optional]: ")
-		fmt.Scanln(&password)
+		if nick == "" {
+			fmt.Fprintln(os.Stderr, "Configuration assistant: a nickname is required.")
+			os.Exit(1)
+		}
+		if input.Scan() {
+			password = strings.TrimSpace(input.Text())
+		}
+		if err := input.Err(); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to read configuration input: %v\n", err)
+			os.Exit(1)
+		}
 
 		folderPath := path.Dir(configPath)
 		if err := os.MkdirAll(folderPath, 0700); err != nil {
 			fmt.Fprintf(os.Stderr, "failed to create the configuration file folder at %q: %s\n", folderPath, err)
-			os.Exit(1)
-			return
-		}
-		f, err := os.OpenFile(configPath, os.O_RDWR|os.O_CREATE|os.O_TRUNC, 0600)
-		if err != nil {
-			fmt.Fprintf(os.Stderr, "failed to create the configuration file at %q: %s\n", configPath, err)
 			os.Exit(1)
 			return
 		}
@@ -167,12 +182,14 @@ func main() {
 		if port != "" {
 			addr += ":" + port
 		}
-		fmt.Fprintf(f, "address %q\n", addr)
-		fmt.Fprintf(f, "nickname %q\n", nick)
+		content := fmt.Sprintf("address %q\nnickname %q\n", addr, nick)
 		if password != "" {
-			fmt.Fprintf(f, "password %q\n", password)
+			content += fmt.Sprintf("password %q\n", password)
 		}
-		f.Close()
+		if err := os.WriteFile(configPath, []byte(content), 0600); err != nil {
+			fmt.Fprintf(os.Stderr, "failed to write the configuration file at %q: %v\n", configPath, err)
+			os.Exit(1)
+		}
 
 		cfg, err = senpai.LoadConfigFile(configPath)
 		if err != nil {
@@ -210,20 +227,23 @@ func main() {
 		app.SetLastClose(getLastStamp(cfgHash))
 	}
 
-	sigCh := make(chan os.Signal, 1)
-	signal.Notify(sigCh, syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
-
-	go func() {
-		<-sigCh
-		app.Close()
-	}()
+	ctx, stopSignals := signal.NotifyContext(context.Background(), syscall.SIGINT, syscall.SIGTERM, syscall.SIGHUP)
+	defer stopSignals()
+	stopClose := context.AfterFunc(ctx, app.Close)
+	defer stopClose()
 
 	if cfg.LocalIntegrations {
 		socketPath := filepath.Join(socketDir, fmt.Sprintf("%v.sock", os.Getpid()))
-		if err := listenVarlink(socketPath, app); err != nil {
-			fmt.Fprintf(os.Stderr, "failed to send open link to another instance: %v\n", err)
+		listener, err := listenVarlink(socketPath, app)
+		if err != nil {
+			fmt.Fprintf(os.Stderr, "failed to start varlink listener: %v\n", err)
+		} else {
+			defer func() {
+				if err := listener.Close(); err != nil {
+					fmt.Fprintf(os.Stderr, "failed to close varlink listener: %v\n", err)
+				}
+			}()
 		}
-		defer os.Remove(socketPath)
 	}
 
 	app.Run()

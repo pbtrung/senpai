@@ -25,7 +25,7 @@ func (c Client) OpenLink(in *OpenLinkIn) (*OpenLinkOut, error) {
 		in = new(OpenLinkIn)
 	}
 	out := new(OpenLinkOut)
-	err := c.Client.Do("fr.delthas.senpai.OpenLink", in, out)
+	err := c.Do("fr.delthas.senpai.OpenLink", in, out)
 	return out, err
 }
 

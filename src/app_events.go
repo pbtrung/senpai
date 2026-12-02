@@ -109,7 +109,7 @@ func (app *App) handleIRCEvent(netID string, ev interface{}) {
 			break
 		}
 		var body ui.StyledStringBuilder
-		body.WriteString(fmt.Sprintf("%s\u2192%s", ev.FormerNick, s.Nick()))
+		body.WriteString(ev.FormerNick + "→" + s.Nick())
 		textStyle := vaxis.Style{
 			Foreground: app.cfg.Colors.Status,
 		}
@@ -135,9 +135,9 @@ func (app *App) handleIRCEvent(netID string, ev interface{}) {
 		}
 
 	case irc.SelfJoinEvent:
-		i, added := app.win.AddBuffer(netID, "", ev.Channel)
-		i = app.win.SetMuted(netID, ev.Channel, s.MutedGet(ev.Channel))
-		i = app.win.SetPinned(netID, ev.Channel, s.PinnedGet(ev.Channel))
+		_, added := app.win.AddBuffer(netID, "", ev.Channel)
+		app.win.SetMuted(netID, ev.Channel, s.MutedGet(ev.Channel))
+		i := app.win.SetPinned(netID, ev.Channel, s.PinnedGet(ev.Channel))
 		if !ev.Read.IsZero() {
 			app.win.SetRead(netID, ev.Channel, ev.Read)
 		}

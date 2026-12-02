@@ -10,10 +10,12 @@ import (
 
 func TestMultiplexLabels(t *testing.T) {
 	client, server := net.Pipe()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	_, out := ChanInOut(client)
 	defer close(out)
-	server.SetReadDeadline(time.Now().Add(5 * time.Second))
+	if err := server.SetReadDeadline(time.Now().Add(5 * time.Second)); err != nil {
+		t.Fatal(err)
+	}
 	out <- Message{Command: labelEnableCommand}
 	out <- Message{Command: labelEnableCommand, Tags: map[string]string{NetworkTag: "1"}}
 	out <- Message{Command: labelEnableCommand, Tags: map[string]string{NetworkTag: "2"}}
@@ -42,7 +44,9 @@ func TestMultiplexLabels(t *testing.T) {
 func TestWriteFailureUnblocksQueuedSenders(t *testing.T) {
 	client, server := net.Pipe()
 	in, out := ChanInOut(client)
-	server.Close()
+	if err := server.Close(); err != nil {
+		t.Fatal(err)
+	}
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
@@ -68,12 +72,16 @@ func TestWriteFailureUnblocksQueuedSenders(t *testing.T) {
 
 func TestTransportAcceptsLargeTaggedLines(t *testing.T) {
 	client, server := net.Pipe()
-	defer server.Close()
+	defer func() { _ = server.Close() }()
 	in, out := ChanInOut(client)
 	defer close(out)
 	text := strings.Repeat("x", 65500)
 	line := "@tag=" + strings.Repeat("y", 1024) + " :bob PRIVMSG #c :" + text + "\r\n"
-	go func() { server.Write([]byte(line)) }()
+	written := make(chan error, 1)
+	go func() {
+		_, err := server.Write([]byte(line))
+		written <- err
+	}()
 	select {
 	case msg, ok := <-in:
 		if !ok || len(msg.Params) != 2 || msg.Params[1] != text {
@@ -81,5 +89,8 @@ func TestTransportAcceptsLargeTaggedLines(t *testing.T) {
 		}
 	case <-time.After(time.Second):
 		t.Fatal("large tagged line was not delivered")
+	}
+	if err := <-written; err != nil {
+		t.Fatal(err)
 	}
 }

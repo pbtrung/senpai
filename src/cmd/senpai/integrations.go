@@ -1,6 +1,7 @@
 package main
 
 import (
+	"errors"
 	"fmt"
 	"net"
 	"os"
@@ -9,6 +10,7 @@ import (
 
 	"git.sr.ht/~delthas/senpai/src/varlinkservice"
 	"github.com/emersion/go-varlink"
+	"golang.org/x/net/netutil"
 )
 
 func sendOpenLink(socketDir string, link string) (ok bool, err error) {
@@ -29,10 +31,14 @@ func sendOpenLink(socketDir string, link string) (ok bool, err error) {
 			lastErr = err
 			continue
 		}
-		conn.SetDeadline(time.Now().Add(2 * time.Second))
+		if err := conn.SetDeadline(time.Now().Add(2 * time.Second)); err != nil {
+			_ = conn.Close()
+			lastErr = err
+			continue
+		}
 		c := varlinkservice.Client{Client: varlink.NewClient(conn)}
 		_, err = c.OpenLink(&varlinkservice.OpenLinkIn{Link: link})
-		c.Close()
+		_ = c.Close()
 		if err != nil {
 			lastErr = err
 			continue
@@ -42,25 +48,26 @@ func sendOpenLink(socketDir string, link string) (ok bool, err error) {
 	return false, lastErr
 }
 
-func listenVarlink(socketPath string, backend varlinkservice.Backend) error {
+func listenVarlink(socketPath string, backend varlinkservice.Backend) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(socketPath), 0700); err != nil {
-		return err
+		return nil, err
 	}
 	if err := os.Remove(socketPath); err != nil && !os.IsNotExist(err) {
-		return err
+		return nil, err
 	}
 	l, err := net.Listen("unix", socketPath)
 	if err != nil {
-		return err
+		return nil, err
 	}
+	listener := netutil.LimitListener(l, 16)
 	server := varlink.NewServer()
 	server.Handler = varlinkservice.Handler{
 		Backend: backend,
 	}
 	go func() {
-		if err := server.Serve(l); err != nil {
+		if err := server.Serve(listener); !errors.Is(err, net.ErrClosed) {
 			fmt.Fprintf(os.Stderr, "failed to serve varlink server: %v\n", err)
 		}
 	}()
-	return nil
+	return listener, nil
 }
