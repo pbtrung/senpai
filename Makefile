@@ -2,6 +2,7 @@
 .SUFFIXES:
 
 GO ?= go
+GOLANGCI_LINT ?= golangci-lint
 RM ?= rm
 INSTALL ?= install
 SCDOC ?= scdoc
@@ -22,6 +23,9 @@ all: senpai doc
 
 senpai:
 	$(GO) build $(GOFLAGS) -ldflags "-s -w -X git.sr.ht/~delthas/senpai/src.version=$(VERSION)" ./src/cmd/senpai
+
+lint:
+	$(GOLANGCI_LINT) run --max-issues-per-linter=0 --max-same-issues=0 ./...
 
 ifeq (, $(shell which $(SCDOC) 2>/dev/null))
 $(warning "$(SCDOC) not found, skipping building documentation")
@@ -66,4 +70,4 @@ uninstall:
 emoji:
 	curl -sSfL -o src/emoji.json "https://raw.githubusercontent.com/delthas/gemoji-json/master/emoji.json"
 
-.PHONY: all senpai doc res clean install uninstall emoji
+.PHONY: all senpai lint doc res clean install uninstall emoji

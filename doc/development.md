@@ -4,7 +4,7 @@ Run the unit tests, race detector, and static checks before submitting changes:
 
 ```sh
 go test -race ./...
-go vet ./...
+make lint
 go build ./src/cmd/senpai
 ```
 
@@ -23,6 +23,15 @@ All Go source and tests live under `src/`. The main application package is
 `src/events/`, `src/irc/`, `src/ui/`, and `src/varlinkservice/`. Embedded assets
 live alongside the packages that use them. The Go module files stay at the
 repository root, so run Go commands from there.
+
+Write straightforward, idiomatic Go. Use concrete types by default and small
+interfaces defined by their consumers when needed. Pass dependencies explicitly
+where it helps callers and prefer the standard library. Bound asynchronous work,
+propagate cancellation and HTTP deadlines, and let the sending side own channel
+closure. Use `errors.Is` and `errors.As` to check error identity and type.
+Synchronize tests with observable events and prefer real implementations.
+Verify unfamiliar APIs against their documentation or source, measure before
+optimizing, and fix the causes of lint findings.
 
 ## Dependencies
 

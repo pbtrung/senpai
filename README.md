@@ -23,6 +23,15 @@ sudo make install
 
 `make` strips symbol tables and debug information from the executable.
 
+On Arch Linux, install the build dependencies and the Go linter with:
+
+```sh
+sudo pacman -S go make scdoc golangci-lint
+```
+
+Run `make lint` from the repository root to check Go code with the installed
+`golangci-lint`.
+
 ## Usage
 
 Start senpai from your terminal:
