@@ -1,6 +1,7 @@
 package senpai
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"strings"
@@ -48,14 +49,18 @@ type App struct {
 
 	lastConfirm string
 
-	imageLoading bool
-	imageOverlay bool
+	imageLoading   bool
+	previewPending bool
+	openingLink    atomic.Bool
+	imageOverlay   bool
 
 	uploadingProgress *float64
 
 	shownBouncerNotice bool
 	shownPasteHint     bool
 
+	ctx         context.Context
+	cancel      context.CancelFunc
 	closing     atomic.Bool
 	stop        chan struct{}
 	eventMu     sync.RWMutex
@@ -135,6 +140,7 @@ func NewApp(cfg Config) (app *App, err error) {
 		return
 	}
 
+	app.ctx, app.cancel = context.WithCancel(context.Background())
 	ui.DBusStart(func(ev any) {
 		app.postEvent(event{
 			src:     "*",
@@ -159,6 +165,9 @@ func (app *App) Close() {
 	if app.closing.CompareAndSwap(false, true) {
 		app.win.Exit()
 		close(app.stop)
+		if app.cancel != nil {
+			app.cancel()
+		}
 	}
 	if !app.running {
 		app.cleanup()

@@ -1,6 +1,7 @@
 package senpai
 
 import (
+	"context"
 	"fmt"
 	"html"
 	"image"
@@ -18,6 +19,7 @@ import (
 	"time"
 
 	"git.sr.ht/~delthas/senpai/src/events"
+	"git.sr.ht/~delthas/senpai/src/ui"
 	"go.rockorager.dev/vaxis"
 )
 
@@ -25,7 +27,13 @@ var patternOpenGraphImage = regexp.MustCompile(`<meta property="og:image" conten
 
 var patternOpenGraphVideo = regexp.MustCompile(`<meta property="og:video"`)
 
-func (app *App) fetchImage(link string) (image.Image, error) {
+type unexpectedHTTPStatus int
+
+func (s unexpectedHTTPStatus) Error() string {
+	return fmt.Sprintf("unexpected status code: %d", s)
+}
+
+func (app *App) fetchImage(ctx context.Context, link string) (image.Image, error) {
 	userAgent := "senpai"
 	if v, ok := BuildVersion(); ok {
 		userAgent = "senpai/" + v
@@ -47,7 +55,7 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 	cHead := http.Client{
 		Timeout: 1500 * time.Millisecond,
 	}
-	req, err := http.NewRequest("HEAD", link, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodHead, link, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -56,9 +64,9 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	res.Body.Close()
+	_ = res.Body.Close()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", res.StatusCode)
+		return nil, unexpectedHTTPStatus(res.StatusCode)
 	}
 	contentType, _, err := mime.ParseMediaType(res.Header.Get("Content-Type"))
 	if err != nil {
@@ -73,7 +81,7 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 		return nil, fmt.Errorf("unexpected content type: %v", contentType)
 	}
 	if isHTML {
-		req, err := http.NewRequest("GET", link, nil)
+		req, err := http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -87,11 +95,11 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 			return nil, err
 		}
 		if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusPartialContent {
-			res.Body.Close()
-			return nil, fmt.Errorf("unexpected status code: %d", res.StatusCode)
+			_ = res.Body.Close()
+			return nil, unexpectedHTTPStatus(res.StatusCode)
 		}
 		b, err := io.ReadAll(io.LimitReader(res.Body, previewSize))
-		res.Body.Close()
+		_ = res.Body.Close()
 		if err != nil {
 			return nil, fmt.Errorf("unexpected read error: %v", err)
 		}
@@ -112,7 +120,7 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 	cGet := http.Client{
 		Timeout: 5 * time.Second,
 	}
-	req, err = http.NewRequest("GET", link, nil)
+	req, err = http.NewRequestWithContext(ctx, http.MethodGet, link, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -121,9 +129,9 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 	if err != nil {
 		return nil, err
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode != http.StatusOK {
-		return nil, fmt.Errorf("unexpected status code: %d", res.StatusCode)
+		return nil, unexpectedHTTPStatus(res.StatusCode)
 	}
 	img, _, err := app.win.DecodeImage(res.Body)
 	if err != nil {
@@ -133,59 +141,43 @@ func (app *App) fetchImage(link string) (image.Image, error) {
 }
 
 func (app *App) handleLinkEvent(ev *events.EventClickLink) {
-	open := func() {
-		if strings.HasPrefix(ev.Link, "-") {
-			// Avoid injection of parameters.
-			// Sadly xdg-open does not support "--"...
-			return
-		}
-		cmd := exec.Command("xdg-open", ev.Link)
-		cmd.Run()
-	}
-
 	if ev.Event.Modifiers == vaxis.ModCtrl {
 		if ev.Mouse {
-			// Only react to Ctrl+Click when mouse links are enabled.
-
-			// Explicit external link open requested with Ctrl+Click:
-			// just run xdg-open.
-			go open()
+			app.openExternalLink(ev.Link)
 		}
 		return
 	}
+	if app.previewPending {
+		return
+	}
 
-	// Regular link open requested:
-	// Try fetching as an image and displaying a preview;
-	// fall back to xdg-open if mouse links are enabled.
-
+	app.previewPending = true
 	app.imageLoading = true
 	go func() {
-		img, err := app.fetchImage(ev.Link)
-		if err != nil {
-			app.postEvent(event{
-				src: "*",
-				content: &events.EventImageLoaded{
-					Image: nil,
-				},
-			})
-			if ev.Mouse {
-				open()
-			}
-		} else {
-			app.postEvent(event{
-				src: "*",
-				content: &events.EventImageLoaded{
-					Image: img,
-				},
+		img, err := app.fetchImage(app.ctx, ev.Link)
+		if app.postEvent(event{src: "*", content: &events.EventImageLoaded{Image: img}}) && err != nil && ev.Mouse {
+			app.openExternalLink(ev.Link)
+		}
+	}()
+}
+
+func (app *App) openExternalLink(link string) {
+	// xdg-open does not support "--" to terminate options.
+	if strings.HasPrefix(link, "-") || !app.openingLink.CompareAndSwap(false, true) {
+		return
+	}
+	go func() {
+		defer app.openingLink.Store(false)
+		if err := exec.Command("xdg-open", link).Run(); err != nil {
+			app.queueStatusLine("", ui.Line{
+				Head: ui.ColorString("!!", ui.ColorRed),
+				Body: ui.PlainSprintf("Could not open link: %v", err),
 			})
 		}
 	}()
 }
 
-func (app *App) upload(url string, r io.Reader, size int64, filename, mimetype string) (string, error) {
-	c := http.Client{
-		Timeout: 30 * time.Second,
-	}
+func (app *App) upload(ctx context.Context, client *http.Client, url string, r io.Reader, size int64, filename, mimetype string) (string, error) {
 	rp := ReadProgress{
 		Reader: r,
 		period: 250 * time.Millisecond,
@@ -201,9 +193,9 @@ func (app *App) upload(url string, r io.Reader, size int64, filename, mimetype s
 			})
 		},
 	}
-	req, err := http.NewRequest("POST", url, &rp)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, url, &rp)
 	if err != nil {
-		return "", fmt.Errorf("creating upload request: %v", err)
+		return "", fmt.Errorf("creating upload request: %w", err)
 	}
 	if app.cfg.Password != nil {
 		req.SetBasicAuth(app.cfg.User, *app.cfg.Password)
@@ -219,11 +211,11 @@ func (app *App) upload(url string, r io.Reader, size int64, filename, mimetype s
 	if mimetype != "" {
 		req.Header.Set("Content-Type", mimetype)
 	}
-	res, err := c.Do(req)
+	res, err := client.Do(req)
 	if err != nil {
-		return "", fmt.Errorf("uploading: %v", err)
+		return "", fmt.Errorf("uploading: %w", err)
 	}
-	defer res.Body.Close()
+	defer func() { _ = res.Body.Close() }()
 	if res.StatusCode == http.StatusRequestEntityTooLarge {
 		var maxSize int64
 		for _, entry := range strings.Split(res.Header.Get("Upload-Limit"), ",") {
@@ -249,7 +241,7 @@ func (app *App) upload(url string, r io.Reader, size int64, filename, mimetype s
 	}
 	location, err := res.Location()
 	if err != nil {
-		return "", fmt.Errorf("uploading: reading file URL: %v", err)
+		return "", fmt.Errorf("uploading: reading file URL: %w", err)
 	}
 	return location.String(), nil
 }
@@ -259,9 +251,10 @@ func (app *App) handleUpload(url string, r io.Reader, size int64, filename, mime
 	app.uploadingProgress = &progress
 	go func() {
 		if closer != nil {
-			defer closer.Close()
+			defer func() { _ = closer.Close() }()
 		}
-		location, err := app.upload(url, r, size, filename, mimetype)
+		client := &http.Client{Timeout: 30 * time.Second}
+		location, err := app.upload(app.ctx, client, url, r, size, filename, mimetype)
 		if err != nil {
 			app.postEvent(event{
 				src: "*",

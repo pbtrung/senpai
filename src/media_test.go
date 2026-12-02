@@ -2,6 +2,8 @@ package senpai
 
 import (
 	"bytes"
+	"context"
+	"errors"
 	"image"
 	"image/png"
 	"io"
@@ -9,6 +11,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"git.sr.ht/~delthas/senpai/src/ui"
 )
@@ -28,13 +31,11 @@ func TestUploadClosesEveryResponse(t *testing.T) {
 	for _, status := range []int{http.StatusCreated, http.StatusRequestEntityTooLarge, http.StatusInternalServerError} {
 		t.Run(http.StatusText(status), func(t *testing.T) {
 			body := &responseBody{Reader: strings.NewReader("reply")}
-			old := http.DefaultTransport
-			http.DefaultTransport = transportFunc(func(req *http.Request) (*http.Response, error) {
+			client := &http.Client{Transport: transportFunc(func(req *http.Request) (*http.Response, error) {
 				return &http.Response{StatusCode: status, Body: body, Header: http.Header{"Location": {"https://files.example/file"}}, Request: req}, nil
-			})
-			defer func() { http.DefaultTransport = old }()
+			})}
 			app := &App{}
-			_, err := app.upload("https://files.example", strings.NewReader("file"), -1, "", "")
+			_, err := app.upload(t.Context(), client, "https://files.example", strings.NewReader("file"), -1, "", "")
 			if (err == nil) != (status == http.StatusCreated) {
 				t.Fatalf("status %d: %v", status, err)
 			}
@@ -56,16 +57,20 @@ func TestImagePreviewResolvesRelativeURLs(t *testing.T) {
 			http.Redirect(w, r, "/page/index", http.StatusFound)
 		case "/page/index":
 			w.Header().Set("Content-Type", "text/html")
-			io.WriteString(w, `<meta property="og:image" content="../image.png"/>`)
+			if _, err := io.WriteString(w, `<meta property="og:image" content="../image.png"/>`); err != nil {
+				t.Error(err)
+			}
 		case "/image.png":
-			w.Write(data.Bytes())
+			if _, err := w.Write(data.Bytes()); err != nil {
+				t.Error(err)
+			}
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer server.Close()
 	app := &App{win: &ui.UI{}}
-	img, err := app.fetchImage(server.URL + "/start")
+	img, err := app.fetchImage(t.Context(), server.URL+"/start")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -83,7 +88,43 @@ func TestImagePreviewRejectsErrorResponses(t *testing.T) {
 	}))
 	defer server.Close()
 	app := &App{win: &ui.UI{}}
-	if _, err := app.fetchImage(server.URL); err == nil || !strings.Contains(err.Error(), "403") {
+	_, err := app.fetchImage(t.Context(), server.URL)
+	if status, ok := errors.AsType[unexpectedHTTPStatus](err); !ok || int(status) != http.StatusForbidden {
 		t.Fatalf("error response accepted: %v", err)
+	}
+}
+
+func TestImagePreviewCancelsRequest(t *testing.T) {
+	started := make(chan struct{})
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		close(started)
+		<-r.Context().Done()
+	}))
+	defer server.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	result := make(chan error, 1)
+	app := &App{}
+	go func() {
+		_, err := app.fetchImage(ctx, server.URL)
+		result <- err
+	}()
+
+	select {
+	case <-started:
+	case err := <-result:
+		t.Fatalf("preview completed before reaching the server: %v", err)
+	case <-time.After(time.Second):
+		t.Fatal("preview request did not reach the server")
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("preview returned %v after cancellation", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("preview request remained active after cancellation")
 	}
 }

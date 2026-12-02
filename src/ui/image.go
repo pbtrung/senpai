@@ -163,22 +163,30 @@ func (ui *UI) ShowImage(img image.Image) bool {
 	return true
 }
 
+const (
+	maxImageBytes  = 20 << 20
+	maxImagePixels = 32 << 20
+)
+
+var (
+	errImageByteLimit  = fmt.Errorf("image exceeds %d byte limit", maxImageBytes)
+	errImagePixelLimit = fmt.Errorf("image dimensions exceed %d pixel limit", maxImagePixels)
+)
+
 func (ui *UI) DecodeImage(r io.Reader) (image.Image, string, error) {
-	const maxImageBytes = 20 << 20
-	const maxImagePixels = 32 << 20
 	data, err := io.ReadAll(io.LimitReader(r, maxImageBytes+1))
 	if err != nil {
 		return nil, "", err
 	}
 	if len(data) > maxImageBytes {
-		return nil, "", fmt.Errorf("image exceeds %d byte limit", maxImageBytes)
+		return nil, "", errImageByteLimit
 	}
 	cfg, format, err := image.DecodeConfig(bytes.NewReader(data))
 	if err != nil {
 		return nil, format, err
 	}
 	if cfg.Width <= 0 || cfg.Height <= 0 || cfg.Width > maxImagePixels/cfg.Height {
-		return nil, format, fmt.Errorf("image dimensions exceed %d pixel limit", maxImagePixels)
+		return nil, format, errImagePixelLimit
 	}
 	o := exifOrientation(bytes.NewReader(data))
 	img, format, err := image.Decode(bytes.NewReader(data))

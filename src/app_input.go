@@ -14,7 +14,7 @@ import (
 func isCommand(input []rune) bool {
 	// Command can't start with two slashes because that's an escape for
 	// a literal slash in the message
-	return len(input) >= 1 && input[0] == '/' && !(len(input) >= 2 && input[1] == '/')
+	return len(input) > 0 && input[0] == '/' && (len(input) == 1 || input[1] != '/')
 }
 
 // uiLoop retrieves events from the UI and forwards them to app.events for
@@ -85,8 +85,8 @@ func (app *App) handleUIEvent(ev interface{}) bool {
 	case *events.EventClickChannel:
 		app.handleChannelEvent(ev)
 	case *events.EventImageLoaded:
-		app.win.ShowImage(ev.Image)
-		if ev.Image == nil {
+		app.previewPending = false
+		if !app.win.ShowImage(ev.Image) || ev.Image == nil {
 			app.imageLoading = false
 		}
 	case *events.EventFileUpload:

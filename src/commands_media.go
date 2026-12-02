@@ -14,7 +14,7 @@ import (
 )
 
 func commandDoNP(app *App, args []string) (err error) {
-	song, err := getSong()
+	song, err := getSong(app.ctx)
 	if err != nil {
 		return fmt.Errorf("failed detecting the song: %v", err)
 	}
@@ -27,6 +27,9 @@ func commandDoNP(app *App, args []string) (err error) {
 func commandDoUpload(app *App, args []string) (err error) {
 	if app.cfg.Transient || !app.cfg.LocalIntegrations {
 		return fmt.Errorf("usage of UPLOAD is disabled")
+	}
+	if app.uploadingProgress != nil {
+		return fmt.Errorf("a file upload is already in progress")
 	}
 	s := app.CurrentSession()
 	if s == nil {
@@ -71,8 +74,8 @@ func commandDoScreenshot(app *App, args []string) (err error) {
 	return ui.Screenshot()
 }
 
-func getSong() (string, error) {
-	ctx, cancel := context.WithTimeout(context.Background(), 100*time.Second)
+func getSong(ctx context.Context) (string, error) {
+	ctx, cancel := context.WithTimeout(ctx, 100*time.Second)
 	defer cancel()
 	info, err := libnp.GetInfo(ctx)
 	if err != nil {

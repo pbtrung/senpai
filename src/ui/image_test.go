@@ -3,6 +3,7 @@ package ui
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"hash/crc32"
 	"image"
 	"image/png"
@@ -20,14 +21,14 @@ func TestDecodeImageRejectsOversizedDimensions(t *testing.T) {
 	binary.BigEndian.PutUint32(b[20:24], 100000)
 	binary.BigEndian.PutUint32(b[29:33], crc32.ChecksumIEEE(b[12:29]))
 	var ui UI
-	if _, _, err := ui.DecodeImage(bytes.NewReader(b)); err == nil || !strings.Contains(err.Error(), "pixel limit") {
+	if _, _, err := ui.DecodeImage(bytes.NewReader(b)); !errors.Is(err, errImagePixelLimit) {
 		t.Fatalf("large dimensions not rejected before decode: %v", err)
 	}
 }
 
 func TestDecodeImageRejectsOversizedBody(t *testing.T) {
 	var ui UI
-	if _, _, err := ui.DecodeImage(strings.NewReader(strings.Repeat("x", (20<<20)+1))); err == nil || !strings.Contains(err.Error(), "byte limit") {
+	if _, _, err := ui.DecodeImage(strings.NewReader(strings.Repeat("x", (20<<20)+1))); !errors.Is(err, errImageByteLimit) {
 		t.Fatalf("large encoded image accepted: %v", err)
 	}
 }

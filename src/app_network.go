@@ -82,19 +82,27 @@ func (app *App) ircLoop(netID string) {
 	const throttleMax = 1 * time.Minute
 	var delay time.Duration = 0
 	for app.wantsNetwork(netID) {
-		time.Sleep(delay)
+		if delay > 0 {
+			timer := time.NewTimer(delay)
+			select {
+			case <-app.ctx.Done():
+				timer.Stop()
+				return
+			case <-timer.C:
+			}
+		}
 		if !app.wantsNetwork(netID) {
 			break
 		}
 		if delay < throttleMax {
 			delay += throttleInterval
 		}
-		conn := app.connect(netID)
+		conn := app.connect(app.ctx, netID)
 		if conn == nil {
 			continue
 		}
 		if !app.wantsNetwork(netID) {
-			conn.Close()
+			_ = conn.Close()
 			break
 		}
 		delay = throttleInterval
@@ -108,17 +116,11 @@ func (app *App) ircLoop(netID string) {
 			src: netID, content: session,
 		}) {
 			session.Close()
-			conn.Close()
+			_ = conn.Close()
 			return
 		}
-		go func() {
-			for stop := range session.TypingStops() {
-				app.postEvent(event{
-					src:     netID,
-					content: stop,
-				})
-			}
-		}()
+		go app.forwardTyping(netID, session)
+		stopClosing := context.AfterFunc(app.ctx, func() { _ = conn.Close() })
 		for msg := range in {
 			if app.cfg.Debug {
 				app.queueStatusLine(netID, ui.Line{
@@ -132,10 +134,8 @@ func (app *App) ircLoop(netID string) {
 				content: msg,
 			})
 		}
-		app.postEvent(event{
-			src:     netID,
-			content: nil,
-		})
+		stopClosing()
+		app.postEvent(event{src: netID, content: nil})
 		app.queueStatusLine(netID, ui.Line{
 			Head: ui.ColorString("!!", ui.ColorRed),
 			Body: ui.PlainString("Connection lost"),
@@ -143,12 +143,12 @@ func (app *App) ircLoop(netID string) {
 	}
 }
 
-func (app *App) connect(netID string) net.Conn {
+func (app *App) connect(ctx context.Context, netID string) net.Conn {
 	app.queueStatusLine(netID, ui.Line{
 		Head: ui.PlainString("--"),
 		Body: ui.PlainSprintf("Connecting to %s...", app.cfg.Addr),
 	})
-	conn, err := app.tryConnect()
+	conn, err := app.tryConnect(ctx)
 	if err == nil {
 		return conn
 	}
@@ -159,7 +159,7 @@ func (app *App) connect(netID string) net.Conn {
 	return nil
 }
 
-func (app *App) tryConnect() (conn net.Conn, err error) {
+func (app *App) tryConnect(ctx context.Context) (conn net.Conn, err error) {
 	addr := app.cfg.Addr
 	colonIdx := strings.LastIndexByte(addr, ':')
 	bracketIdx := strings.LastIndexByte(addr, ']')
@@ -173,7 +173,7 @@ func (app *App) tryConnect() (conn net.Conn, err error) {
 		}
 	}
 
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	ctx, cancel := context.WithTimeout(ctx, 10*time.Second)
 	defer cancel()
 
 	dialer := &net.Dialer{
@@ -182,7 +182,7 @@ func (app *App) tryConnect() (conn net.Conn, err error) {
 	}
 	conn, err = proxy.FromEnvironmentUsing(dialer).(proxy.ContextDialer).DialContext(ctx, "tcp", addr)
 	if err != nil {
-		return nil, fmt.Errorf("connect: %v", err)
+		return nil, fmt.Errorf("connect: %w", err)
 	}
 
 	if app.cfg.TLS {
@@ -194,8 +194,8 @@ func (app *App) tryConnect() (conn net.Conn, err error) {
 		})
 		err = conn.(*tls.Conn).HandshakeContext(ctx)
 		if err != nil {
-			conn.Close()
-			return nil, fmt.Errorf("tls handshake: %v", err)
+			_ = conn.Close()
+			return nil, fmt.Errorf("tls handshake: %w", err)
 		}
 	}
 
@@ -251,7 +251,9 @@ func (app *App) startNetwork(id string) {
 
 func (app *App) forwardTyping(id string, session *irc.Session) {
 	for stop := range session.TypingStops() {
-		app.postEvent(event{src: id, content: stop})
+		if !app.postEvent(event{src: id, content: stop}) {
+			return
+		}
 	}
 }
 
